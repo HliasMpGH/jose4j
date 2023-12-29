@@ -22,10 +22,14 @@ import org.jose4j.jwt.consumer.ErrorCodeValidator;
 import org.jose4j.jwt.consumer.ErrorCodes;
 import org.jose4j.jwt.consumer.InvalidJwtException;
 import org.jose4j.jwt.consumer.JwtContext;
+import org.jose4j.jwt.sd.SelectiveDisclosureJwtException;
 import org.jose4j.lang.ByteUtil;
+import org.jose4j.lang.HashUtil;
 import org.jose4j.lang.JoseException;
+import org.jose4j.lang.StringUtil;
 
 import java.math.BigInteger;
+import java.security.MessageDigest;
 import java.util.*;
 
 /**
@@ -470,4 +474,178 @@ public class JwtClaims
     {
         return "JWT Claims Set:" + claimsMap;
     }
+
+    public void processDisclosures(String disclosuresString) throws SelectiveDisclosureJwtException, MalformedClaimException
+    {
+        // TODO-SD-JWT new claim names
+        String SD_DIGEST_ALG_CLAIM_NAME = "_sd_alg";
+        String sdHashAlg = getStringClaimValue(SD_DIGEST_ALG_CLAIM_NAME);
+        unsetClaim(SD_DIGEST_ALG_CLAIM_NAME);
+        if (sdHashAlg != null && !sdHashAlg.equals("sha-256"))
+        {
+            // TODO-SD-JWT agility here and maybe caller ability to specify provider
+            throw new MalformedClaimException("Invalid/unsupported "+SD_DIGEST_ALG_CLAIM_NAME+" value - only sha-256 (the default) currently allowed");
+        }
+
+        MessageDigest digester = HashUtil.getMessageDigest(HashUtil.SHA_256);
+        Map<String,String> digestToDisclosureMap = new HashMap<>();
+        for (String disclosure : disclosuresString.split("~"))
+        {
+            byte[] digestBytes = digester.digest(StringUtil.getBytesUtf8(disclosure));
+            String digest = Base64Url.encode(digestBytes);
+            digestToDisclosureMap.put(digest, disclosure);
+        }
+
+        // TODO If any digest value is encountered more than once in the Issuer-signed JWT payload (directly or recursively via other Disclosures), the SD-JWT MUST be rejected.
+
+        processDisclosuresInJsonObj(claimsMap, "$", digestToDisclosureMap);
+
+        // TODO If any Disclosure was not referenced by digest value in the Issuer-signed JWT (directly or recursively via other Disclosures), the SD-JWT MUST be rejected.
+    }
+
+    private void processDisclosuresInJsonObj(Map<String, Object> contentMap, String simplePath, Map<String,String> digestToDisclosureMap) throws SelectiveDisclosureJwtException
+    {
+        // TODO-SD-JWT new claim names
+        String SD_CLAIM_NAME = "_sd";
+        Object sdObjectValue = contentMap.remove(SD_CLAIM_NAME);
+
+        if (sdObjectValue instanceof List)
+        {
+            for (Object digestObj : (List)sdObjectValue)
+            {
+                // TODO-SD-JWT more proactive check "The _sd key MUST refer to an array of strings"
+                String digest = (String) digestObj;
+                String disclosure = digestToDisclosureMap.get(digest);
+                if (disclosure != null)
+                {
+                    String json = Base64Url.decodeToUtf8String(disclosure);
+                    List<Object> jsonArray;
+                    try
+                    {
+                        jsonArray = JsonUtil.parseJsonArray(json);
+                    }
+                    catch (JoseException e)
+                    {
+                        throw new SelectiveDisclosureJwtException("Object property Disclosure content is not a JSON-encoded array: " + disclosure, e);
+                    }
+
+                    if (jsonArray.size() != 3)
+                    {
+                        throw new SelectiveDisclosureJwtException("Object property Disclosure content is not an array of three elements: " + disclosure);
+                    }
+
+                    Object o = jsonArray.get(1);
+                    String name = (String) o;
+
+                    if (SD_CLAIM_NAME.equals(name) || "...".equals(name))
+                    {
+                        throw new SelectiveDisclosureJwtException("claim name in Disclosure " +disclosure+ " cannot be \"_sd\" or \"...\"");
+                    }
+
+                    Object value = jsonArray.get(2);
+                    if (contentMap.containsKey(name))
+                    {
+                        // TODO-SD-JWT different or more specific exceptions?
+                        throw new SelectiveDisclosureJwtException("The claim name (" + name + ") already exists at the this level " + simplePath);
+                    }
+                    contentMap.put(name, value);
+                    System.out.println("||||----> " + simplePath +"."+ name); // TODO-SD-JWT
+                }
+            }
+        }
+        else
+        {
+            // TODO-SD-JWT reject
+        }
+
+
+        for (Map.Entry<String,Object> entry: contentMap.entrySet())
+        {
+            Object value = entry.getValue();
+            if (value instanceof List)
+            {
+                processDisclosuresInJsonArray((List<Object>) value, simplePath +"."+ entry.getKey(), digestToDisclosureMap);
+            }
+            else if (value instanceof Map)
+            {
+                processDisclosuresInJsonObj((Map<String, Object>) value, simplePath +"."+ entry.getKey(), digestToDisclosureMap);
+            }
+
+        }
+    }
+
+    private void processDisclosuresInJsonArray(List<Object> contentList, String simplePath, Map<String,String> digestToDisclosureMap) throws SelectiveDisclosureJwtException
+    {
+        // TODO-SD-JWT new claim names
+        String SD_ARRAY_ELEMENT_NAME = "...";
+
+        int idx = 0;
+        while (idx < contentList.size())
+        {
+            boolean itemRemoved = false;
+            Object item = contentList.get(idx);
+            if (item instanceof Map)
+            {
+                Map<String, Object> objectItem = (Map<String, Object>) item;
+                if (objectItem.size() == 1 && objectItem.containsKey(SD_ARRAY_ELEMENT_NAME))
+                {
+                    Object o = objectItem.get(SD_ARRAY_ELEMENT_NAME);
+                    if (o instanceof String)
+                    {
+                        String digest = (String) o;
+                        String disclosure = digestToDisclosureMap.get(digest);
+                        if (disclosure != null)
+                        {
+                            String json = Base64Url.decodeToUtf8String(disclosure);
+                            List<Object> jsonArray;
+                            try
+                            {
+                                jsonArray = JsonUtil.parseJsonArray(json);
+                            }
+                            catch (JoseException e)
+                            {
+                                throw new SelectiveDisclosureJwtException("Array element Disclosure content is not a JSON-encoded array: " + disclosure, e);
+                            }
+
+                            if (jsonArray.size() != 2)
+                            {
+                                throw new SelectiveDisclosureJwtException("Array element Disclosure content is not an array of two elements: " + disclosure);
+                            }
+
+                            Object value = jsonArray.get(1);
+                            contentList.set(idx, value);
+
+                            System.out.println("       ----> " + simplePath +" at " + idx +" index "+ value); // TODO-SD-JWT
+
+                        }
+                        else
+                        {
+                            itemRemoved = true;
+                            contentList.remove(idx);
+                        }
+                    }
+                }
+            }
+
+            if (!itemRemoved)
+            {
+                idx++;
+            }
+        }
+
+        idx = 0;
+        for (Object value : contentList)
+        {
+            if (value instanceof List)
+            {
+                processDisclosuresInJsonArray((List<Object>) value, simplePath + "[" + idx + "]", digestToDisclosureMap);
+            }
+            else if (value instanceof Map)
+            {
+                processDisclosuresInJsonObj((Map<String, Object>) value, simplePath + "[" + idx + "]", digestToDisclosureMap);
+            }
+            idx++;
+        }
+    }
+
 }

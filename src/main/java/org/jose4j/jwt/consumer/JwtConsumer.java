@@ -253,15 +253,7 @@ public class JwtConsumer
             }
             catch (JoseException e)
             {
-                StringBuilder sb = new StringBuilder();
-                sb.append("Unable to process");
-                if (!joseObjects.isEmpty())
-                {
-                    sb.append(" nested");
-                }
-                sb.append(" JOSE object (cause: ").append(e).append("): ").append(currentJoseObject);
-                ErrorCodeValidator.Error error = new ErrorCodeValidator.Error(ErrorCodes.MISCELLANEOUS, sb.toString());
-                throw new InvalidJwtException("JWT processing failed." , error, e, jwtContext);
+                throw newInvalidJwtException("Unable to process", joseObjects, currentJoseObject.toString(), jwtContext, e);
             }
             catch (InvalidJwtException e)
             {
@@ -269,15 +261,7 @@ public class JwtConsumer
             }
             catch (Exception e)
             {
-                StringBuilder sb = new StringBuilder();
-                sb.append("Unexpected exception encountered while processing");
-                if (!joseObjects.isEmpty())
-                {
-                    sb.append(" nested");
-                }
-                sb.append(" JOSE object (").append(e).append("): ").append(currentJoseObject);
-                ErrorCodeValidator.Error error = new ErrorCodeValidator.Error(ErrorCodes.MISCELLANEOUS, sb.toString());
-                throw new InvalidJwtException("JWT processing failed." , error, e, jwtContext);
+                throw newInvalidJwtException("Unexpected exception encountered while processing", joseObjects, currentJoseObject.toString(), jwtContext, e);
             }
         }
 
@@ -317,6 +301,16 @@ public class JwtConsumer
             JsonWebStructure joseObject;
             try
             {
+
+                String disclosuresString = "";
+                int tildeIdx = workingJwt.indexOf('~');
+                if (tildeIdx > 0)
+                {
+                    //TODO-SD-JWT holder binding JWT might be here
+                    disclosuresString = workingJwt.substring(tildeIdx + 1);
+                    workingJwt = workingJwt.substring(0, tildeIdx);
+                }
+
                 joseObject = JsonWebStructure.fromCompactSerialization(workingJwt);
                 String payload;
                 if (joseObject instanceof JsonWebSignature)
@@ -369,6 +363,7 @@ public class JwtConsumer
                     {
                         jwtClaims = JwtClaims.parse(payload, jwtContext);
                         jwtContext.setJwtClaims(jwtClaims);
+                        jwtClaims.processDisclosures(disclosuresString);
                     }
                     catch (InvalidJwtException ije)
                     {
@@ -376,7 +371,7 @@ public class JwtConsumer
                         {
                             try
                             {
-                                JsonWebStructure.fromCompactSerialization(jwt);
+                                JsonWebStructure.fromCompactSerialization(payload);
                                 workingJwt = payload;
                             }
                             catch (JoseException je)
@@ -411,14 +406,14 @@ public class JwtConsumer
         return jwtContext;
     }
 
-    InvalidJwtException newInvalidJwtException(String intro, LinkedList<JsonWebStructure> joseObjects, String workingJwt, JwtContext jwtContext, Exception e)
+    InvalidJwtException newInvalidJwtException(String intro, List<JsonWebStructure> joseObjects, String workingJwt, JwtContext jwtContext, Exception e)
     {
         StringBuilder sb = new StringBuilder();
         sb.append(intro);
         if (!joseObjects.isEmpty())
         {
             sb.append(" nested (outer object header ");
-            sb.append(joseObjects.getFirst().getHeaders().getFullHeaderAsJsonString());
+            sb.append(joseObjects.get(0).getHeaders().getFullHeaderAsJsonString());
             sb.append(")");
         }
         sb.append(" JOSE object (cause: ").append(e).append("): ").append(workingJwt);
@@ -455,13 +450,14 @@ public class JwtConsumer
 
         if (!issues.isEmpty())
         {
-            String msg = "JWT (claims->" + jwtCtx.getJwtClaims().getRawJson() + ") rejected due to invalid claims or other invalid content.";
+            String msg = "JWT (json->" + jwtCtx.getJwtClaims().getRawJson() + ") rejected due to invalid claims or other invalid content.";
             throw new InvalidJwtException(msg, issues, jwtCtx);
         }
     }
 
     private boolean isNestedJwt(JsonWebStructure joseObject)
     {
+        // TODO-SD-JWT something here...
         String cty = joseObject.getContentTypeHeaderValue();
         return cty != null && (cty.equalsIgnoreCase("jwt") || cty.equalsIgnoreCase("application/jwt"));
     }

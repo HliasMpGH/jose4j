@@ -22,6 +22,7 @@ import org.jose4j.json.internal.json_simple.JSONValue;
 
 import org.jose4j.json.internal.json_simple.parser.ParseException;
 import org.jose4j.lang.JoseException;
+import org.jose4j.lang.JsonHelp;
 
 
 import java.io.IOException;
@@ -34,7 +35,7 @@ import java.util.*;
  * The code in the internal.json_simple package was originally taken from the Apache 2.0 licensed json-simple
  * source code (changing the package). I'm a little uneasy about it. But json-simple hasn't changed much in years
  * and jose4j only needs fairly basic JSON processing. Doing this lets me remove one more dependency
- * and avoid any potential dependency conflicts. It also will let me to make changes to the JSON processing
+ * and avoid any potential dependency conflicts. It also will let me make changes to the JSON processing
  * like not escaping forward slashes. There’s some risk in this but moving to a new/different processor
  * in the future isn’t really made particularly more difficult by this (as long as this class is the touch point
  * for JSON processing).
@@ -56,6 +57,20 @@ public class JsonUtil
 
     public static Map<String,Object> parseJson(String jsonString) throws JoseException
     {
+        Object parsed = parse(jsonString);
+
+        try
+        {
+            return (Map) parsed;
+        }
+        catch (ClassCastException e)
+        {
+            throw new JoseException("Expecting a JSON object at the root but found a JSON " + JsonHelp.jsonTypeName(parsed), e);
+        }
+    }
+
+    private static Object parse(String jsonString) throws JoseException
+    {
         try
         {
             JSONParser parser = new JSONParser();
@@ -64,17 +79,29 @@ public class JsonUtil
             {
                 throw new JoseException("Parsing returned null");
             }
-            return (Map) parsed;
+            return parsed;
         }
         catch (ParseException | IllegalArgumentException e)
         {
             throw new JoseException("Parsing error: " + e, e);
         }
+    }
+
+
+    public static List<Object> parseJsonArray(String jsonString) throws JoseException
+    {
+        Object parsed = parse(jsonString);
+
+        try
+        {
+            return (List) parsed;
+        }
         catch (ClassCastException e)
         {
-            throw new JoseException("Expecting a JSON object at the root but " + e, e);
+            throw new JoseException("Expecting a JSON array at the root but found a JSON " + JsonHelp.jsonTypeName(parsed), e);
         }
     }
+
 
     public static String toJson(Map<String,?> map)
     {
