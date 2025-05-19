@@ -291,12 +291,11 @@ public class JwtConsumer
     public JwtContext process(String jwt) throws InvalidJwtException
     {
         String workingJwt = jwt;
-        JwtClaims jwtClaims = null;
         LinkedList<JsonWebStructure> joseObjects = new LinkedList<>();
 
         JwtContext jwtContext = new JwtContext(jwt, null, Collections.unmodifiableList(joseObjects));
 
-        while (jwtClaims == null)
+        while (jwtContext.getJwtClaims() == null)
         {
             JsonWebStructure joseObject;
             try
@@ -361,9 +360,7 @@ public class JwtConsumer
                 {
                     try
                     {
-                        jwtClaims = JwtClaims.parse(payload, jwtContext);
-                        jwtContext.setJwtClaims(jwtClaims);
-                        jwtClaims.processDisclosures(disclosuresString);
+                        JwtClaims.process(payload, disclosuresString, jwtContext);
                     }
                     catch (InvalidJwtException ije)
                     {

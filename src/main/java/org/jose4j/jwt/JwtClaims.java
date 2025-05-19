@@ -22,6 +22,7 @@ import org.jose4j.jwt.consumer.ErrorCodeValidator;
 import org.jose4j.jwt.consumer.ErrorCodes;
 import org.jose4j.jwt.consumer.InvalidJwtException;
 import org.jose4j.jwt.consumer.JwtContext;
+import org.jose4j.jwt.sd.DisclosuresHolder;
 import org.jose4j.jwt.sd.SelectiveDisclosureJwtException;
 import org.jose4j.lang.ByteUtil;
 import org.jose4j.lang.HashUtil;
@@ -64,6 +65,15 @@ public class JwtClaims
     public static JwtClaims parse(String jsonClaims, JwtContext jwtContext) throws InvalidJwtException
     {
         return new JwtClaims(jsonClaims, jwtContext);
+    }
+
+    public static void process(String jsonClaims, String disclosuresString, JwtContext jwtContext)
+            throws InvalidJwtException, SelectiveDisclosureJwtException, MalformedClaimException
+    {
+        JwtClaims jwtClaims = new JwtClaims(jsonClaims, jwtContext);
+        jwtContext.setJwtClaims(jwtClaims);
+        jwtClaims.processDisclosures(disclosuresString);
+        // TODO-SD-JWT here to do something w/ the path -> discos
     }
 
     public static JwtClaims parse(String jsonClaims) throws InvalidJwtException
@@ -475,7 +485,7 @@ public class JwtClaims
         return "JWT Claims Set:" + claimsMap;
     }
 
-    public void processDisclosures(String disclosuresString) throws SelectiveDisclosureJwtException, MalformedClaimException
+    private void processDisclosures(String disclosuresString) throws SelectiveDisclosureJwtException, MalformedClaimException
     {
         // TODO-SD-JWT new claim names
         String SD_DIGEST_ALG_CLAIM_NAME = "_sd_alg";
@@ -496,14 +506,16 @@ public class JwtClaims
             digestToDisclosureMap.put(digest, disclosure);
         }
 
+        DisclosuresHolder disclosuresHolder = new DisclosuresHolder();
+
         // TODO If any digest value is encountered more than once in the Issuer-signed JWT payload (directly or recursively via other Disclosures), the SD-JWT MUST be rejected.
 
-        processDisclosuresInJsonObj(claimsMap, new ArrayList<>(), digestToDisclosureMap);
+        processDisclosuresInJsonObj(claimsMap, new ArrayList<>(), digestToDisclosureMap, disclosuresHolder);
 
         // TODO If any Disclosure was not referenced by digest value in the Issuer-signed JWT (directly or recursively via other Disclosures), the SD-JWT MUST be rejected.
     }
 
-    private void processDisclosuresInJsonObj(Map<String, Object> contentMap, List<Object> simplePath, Map<String,String> digestToDisclosureMap) throws SelectiveDisclosureJwtException
+    private void processDisclosuresInJsonObj(Map<String, Object> contentMap, List<Object> simplePath, Map<String,String> digestToDisclosureMap, DisclosuresHolder disclosuresHolder) throws SelectiveDisclosureJwtException
     {
         // TODO-SD-JWT new claim names
         String SD_CLAIM_NAME = "_sd";
@@ -549,8 +561,9 @@ public class JwtClaims
                         throw new SelectiveDisclosureJwtException("The claim name (" + name + ") already exists at the this level " + simplePath);
                     }
                     contentMap.put(name, value);
-                    List<Object> disclosurePath = addPathElemnt(simplePath, name);
-                    System.out.println("||||----> " + disclosurePath + " -> " + value); // TODO-SD-JWT
+                    List<Object> disclosurePath = addPathElement(simplePath, name);
+                    disclosuresHolder.addDisclosure(simplePath, disclosure);
+                    System.out.println("||||----> " + disclosurePath + " -> " + value + " via " + disclosure); // TODO-SD-JWT
                 }
             }
         }
@@ -567,19 +580,19 @@ public class JwtClaims
             {
                 List<Object> currentPath = new ArrayList<>(simplePath);
                 currentPath.add(entry.getKey());
-                processDisclosuresInJsonArray((List<Object>) value, currentPath, digestToDisclosureMap);
+                processDisclosuresInJsonArray((List<Object>) value, currentPath, digestToDisclosureMap, disclosuresHolder);
             }
             else if (value instanceof Map)
             {
                 List<Object> currentPath = new ArrayList<>(simplePath);
                 currentPath.add(entry.getKey());
-                processDisclosuresInJsonObj((Map<String, Object>) value, currentPath, digestToDisclosureMap);
+                processDisclosuresInJsonObj((Map<String, Object>) value, currentPath, digestToDisclosureMap, disclosuresHolder);
             }
 
         }
     }
 
-    private void processDisclosuresInJsonArray(List<Object> contentList, List<Object> simplePath, Map<String,String> digestToDisclosureMap) throws SelectiveDisclosureJwtException
+    private void processDisclosuresInJsonArray(List<Object> contentList, List<Object> simplePath, Map<String,String> digestToDisclosureMap, DisclosuresHolder disclosuresHolder) throws SelectiveDisclosureJwtException
     {
         // TODO-SD-JWT new claim names
         String SD_ARRAY_ELEMENT_NAME = "...";
@@ -619,8 +632,10 @@ public class JwtClaims
 
                             Object value = jsonArray.get(1);
                             contentList.set(idx, value);
-                            List<Object> disclosurePath = addPathElemnt(simplePath, idx);
-                            System.out.println("|[]|----> " + disclosurePath + " -> " + value); // TODO-SD-JWT
+                            List<Object> disclosurePath = addPathElement(simplePath, idx);
+                            disclosuresHolder.addDisclosure(simplePath, disclosure);
+
+                            System.out.println("|[]|----> " + disclosurePath + " -> " + value + " via " + disclosure); // TODO-SD-JWT
 
                         }
                         else
@@ -643,19 +658,19 @@ public class JwtClaims
         {
             if (value instanceof List)
             {
-                List<Object> currentPath = addPathElemnt(simplePath, idx);
-                processDisclosuresInJsonArray((List<Object>) value, currentPath, digestToDisclosureMap);
+                List<Object> currentPath = addPathElement(simplePath, idx);
+                processDisclosuresInJsonArray((List<Object>) value, currentPath, digestToDisclosureMap, disclosuresHolder);
             }
             else if (value instanceof Map)
             {
-                List<Object> currentPath = addPathElemnt(simplePath, idx);
-                processDisclosuresInJsonObj((Map<String, Object>) value, currentPath, digestToDisclosureMap);
+                List<Object> currentPath = addPathElement(simplePath, idx);
+                processDisclosuresInJsonObj((Map<String, Object>) value, currentPath, digestToDisclosureMap, disclosuresHolder);
             }
             idx++;
         }
     }
 
-    List<Object> addPathElemnt(List<Object> simplePath, Object element)
+    List<Object> addPathElement(List<Object> simplePath, Object element)
     {
         List<Object> currentPath = new ArrayList<>(simplePath);
         currentPath.add(element);

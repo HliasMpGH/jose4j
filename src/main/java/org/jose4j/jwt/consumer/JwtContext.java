@@ -45,21 +45,21 @@ public class JwtContext
 
     /**
      * Gets the claims from the processed JWT (when available) .
-     * @return the JWT claims (may be null if there was an error preventing the JSON claims from being parsed)
+     * @return the JWT claims (might be null if there was an error preventing the JSON claims from being parsed)
      */
     public JwtClaims getJwtClaims()
     {
         return jwtClaims;
     }
 
-    void setJwtClaims(JwtClaims jwtClaims)
+    public void setJwtClaims(JwtClaims jwtClaims)
     {
         this.jwtClaims = jwtClaims;
     }
 
     /**
-     * All of the JOSE objects that comprise the JWT. When the JWT is nested,
-     * the first item in the list is the inner most JOSE object.
+     * All the JOSE objects that comprise the JWT. When the JWT is nested,
+     * the first item in the list is the innermost JOSE object.
      * @return the list of JOSE objects that comprise the JWT
      */
     public List<JsonWebStructure> getJoseObjects()

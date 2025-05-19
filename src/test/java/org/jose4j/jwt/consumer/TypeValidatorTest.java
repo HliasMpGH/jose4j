@@ -63,6 +63,8 @@ public class TypeValidatorTest
 
 
                 yep(tv, "application/dpop+jwt");
+                yep(tv, "appliCation/dpop+jwt");
+                yep(tv, "APPLICATION/dpop+jwt");
                 yep(tv, "dpop+jwt");
                 yep(tv, "application/DPOP+JWT");
                 yep(tv, "application/DPoP+JWT");
